@@ -59,6 +59,8 @@ void F_002AEFC0(lifted::Context& c);
 void F_002A2C90(lifted::Context& c);
 void F_002ACC70(lifted::Context& c);
 void F_002ACBD0(lifted::Context& c);
+void F_002B51F0(lifted::Context& c);
+void F_002B52C0(lifted::Context& c);
 void F_003FB0F0(lifted::Context& c);
 void F_001322B0(lifted::Context& c);
 // The frontend: its string lookup, the main menu's input, a message box.
@@ -305,6 +307,62 @@ void FeederBlocked(lifted::Context& c) {
         ++g_feeder.ticks;
         if (u32(c.r[2])) ++g_feeder.blocked;
     }
+}
+
+/* RenderWare Audio keeps one stream block on its way to the SPU, of all its
+   streams: 0x002B51F0 sends it (command 0x46) and only then marks it in
+   flight (gp-0x597C = 1); its answer's callback (0x002B52C0, on the receiver
+   thread, priority 22, above the sender's 50) unmarks it, and while it is
+   marked no stream's feeder sends another (0x002ACBD0). On the console the
+   answer cannot come back within the few instructions between; here an
+   interrupt taken at the loop head in them (0x002AF20C: a blank, a timer -
+   after the host was held up while the IOP had the command) can deliver it,
+   the receiver runs first, and the mark is then set for an answer already
+   taken - for good: the music gone, and the load after waiting for it. So: an
+   answer that came while the block was being sent takes the mark back; and
+   (the safety net) a mark standing 2 s with every answer taken is dropped. */
+constexpr u32 kBlockMark = 0x004E8670u - 0x597Cu;       // gp-0x597C
+u64 g_block_sends = 0, g_block_answers = 0;
+
+void BlockAnswered(lifted::Context& c) {
+    ++g_block_answers;
+    F_002B52C0(c);
+}
+
+void BlockSend(lifted::Context& c) {
+    const u64 answers = g_block_answers;
+    ++g_block_sends;
+    F_002B51F0(c);
+    if (g_block_answers == answers) return;
+    generated::Write32(kBlockMark, 0u);
+    static unsigned times = 0;
+    if (++times <= 20)
+        std::fprintf(stderr, "[music] a block for the SPU answered before it was marked in flight: unmarked (frame "
+                     "%llu)\n", static_cast<unsigned long long>(ps2host::FrameNumber()));
+}
+
+/* The safety net, each vertical blank: marked, nothing sent or answered for
+   2 s and 100 blanks, and RenderWare Audio's receiver has taken every answer
+   the IOP sent (written gp-0x5A30 == read gp-0x5A34) - the answer is not
+   coming (or one was dropped, the ring full). */
+void WatchBlock() {
+    static u64 sends = 0, answers = 0, since_ns = 0, since_frame = 0;
+    const bool waiting = generated::ReadU32(kBlockMark) != 0 &&
+                         generated::ReadU32(0x004E8670u - 0x5A30u) == generated::ReadU32(0x004E8670u - 0x5A34u);
+    if (!waiting || !since_ns || sends != g_block_sends || answers != g_block_answers) {
+        sends = g_block_sends;
+        answers = g_block_answers;
+        since_ns = waiting ? ps2host::ClockNs() : 0;
+        since_frame = ps2host::FrameNumber();
+        return;
+    }
+    if (ps2host::ClockNs() - since_ns < 2'000'000'000ull || ps2host::FrameNumber() - since_frame < 100) return;
+    since_ns = 0;
+    generated::Write32(kBlockMark, 0u);
+    static unsigned times = 0;
+    if (++times <= 20)
+        std::fprintf(stderr, "[music] a block for the SPU marked in flight for 2 s with no answer coming: unmarked "
+                     "(frame %llu)\n", static_cast<unsigned long long>(ps2host::FrameNumber()));
 }
 
 u32 MusicFeeder() {
@@ -1642,6 +1700,8 @@ void RegisterGameOverrides() {
     // menus, a core spun while it waited for its next picture's blank.
     ps2host::AddIdleLoop(0x001F24E0u);
     ps2host::Override(0x001F2408u, WaitsForInterrupt<F_001F2408>, "RenderWare's packet wait: asleep in real time");
+    ps2host::Override(0x002B51F0u, BlockSend, "a stream's block sent for the SPU: unmarked if answered already");
+    ps2host::Override(0x002B52C0u, BlockAnswered, "a stream's block answered: counted");
     ps2host::Override(0x002AF340u, RwaAnswer, "RenderWare Audio's answers: a dropped one said, the last kept");
     ps2host::Override(0x002AEFC0u, RwaCommand, "RenderWare Audio's commands: the last kept");
     ps2host::Override(0x002A2C90u, RwaStreamAsk, "RenderWare Audio's stream asked into a state: the music's timeline");
@@ -1671,6 +1731,7 @@ void RegisterGameOverrides() {
    looked at. Only where that wait is (the jal to WaitSema's stub), should
    the module ever load elsewhere. */
 void MusicWatchdog() {
+    WatchBlock();
     WatchMusic();
     WatchFeeder();
     static u64 last = 0;
