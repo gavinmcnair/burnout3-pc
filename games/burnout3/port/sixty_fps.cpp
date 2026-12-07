@@ -25,6 +25,7 @@
 
 #include "ps2host/host.h"
 #include "ps2host/run.h"
+#include "ps2host/settings.h"
 
 void HighFpsBlank();            // high_fps.cpp
 void MusicWatchdog();           // overrides.cpp
@@ -97,12 +98,19 @@ void CrashRate(lifted::Context& c) {
     generated::Write8(followed, generated::ReadU8(asked));   // no change seen
     F_00132090(c);
     const bool racing = generated::ReadU8(0x004EB1E0u) != 0;
-    const bool behind = racing && generated::ReadU8(asked) != 0 && g_picture_blanks >= 2;
+    // FRAME RATE 30: the game's own half rate for the whole race, as the
+    // console showed splitscreen - a picture every second blank, two ticks
+    // each, the race at its own speed.
+    const bool thirty = racing && ps2host::Setting("frame_rate", "60") == "30";
+    static bool was_thirty = false;
+    const bool behind = thirty || (racing && generated::ReadU8(asked) != 0 && g_picture_blanks >= 2);
     generated::Write8(followed, behind ? 1u : 0u);
-    if (racing) {
+    // (Left, by the setting or the race's end: every blank again.)
+    if (racing || was_thirty) {
+        was_thirty = thirty;
         u64 saved[6];
         std::memcpy(saved, &c.r[2], sizeof saved);           // v0..a1 as it left them
-        c.r[4] = 1;
+        c.r[4] = thirty ? 2 : 1;
         lifted::Call(c, kSetInterval, entry_ra);
         std::memcpy(&c.r[2], saved, sizeof saved);
     }

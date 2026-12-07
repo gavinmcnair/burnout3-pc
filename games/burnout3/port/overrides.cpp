@@ -626,8 +626,8 @@ int Among(const char* key, const char* const (&values)[N], int fallback = 0) {
     return fallback;
 }
 // FRAME RATE (high_fps.cpp): a one-player race's pictures, its steps at 60.
-const char* const kFrameRates[] = {"60", "120", "display"};
-int FrameRate() { return Among("frame_rate", kFrameRates); }
+const char* const kFrameRates[] = {"30", "60", "120", "display"};
+int FrameRate() { return Among("frame_rate", kFrameRates, 1); }      // (unset: 60)
 void SetFrameRate(int which) {
     ps2host::SetSetting("frame_rate", kFrameRates[which]);
     // DISPLAY: fullscreen at the screen's own rate (144 kept), the others at
@@ -775,8 +775,8 @@ const Option kOptions[] = {
     {Page::kVideo, "RENDERER", "HOW THE GPU DRAWS: VULKAN, OR DIRECT3D 11 FOR OLDER GPUS. AT THE NEXT START", Renderer,
      SetRenderer, {"AUTO", "VULKAN", "DIRECT3D 11"}, 3},
 #endif
-    {Page::kVideo, "FRAME RATE", "RACES AT 60 PICTURES A SECOND, 120, OR THE SCREEN'S RATE", FrameRate, SetFrameRate,
-     {"60", "120", "DISPLAY"}, 3},
+    {Page::kVideo, "FRAME RATE", "RACE PICTURES A SECOND: 30, 60, 120 OR THE SCREEN'S. SAME GAME SPEED", FrameRate,
+     SetFrameRate, {"30", "60", "120", "DISPLAY"}, 4},
     {Page::kVideo, "RESOLUTION", "DRAWN AS THE PS2 DID, TWICE AS SHARP, OR AS SHARP AS THE SCREEN", Resolution,
      SetResolution, {"ORIGINAL", "2X", "DISPLAY"}, 3},
     {Page::kVideo, "PERFORMANCE OVERLAY", "THE FRAME RATE IN A CORNER, AND HOW BUSY EACH PART IS", PerfOverlay,
